@@ -1,0 +1,3 @@
+# List of source files containing translatable strings.
+src/lumen-player.py.in
+src/lumen_player_tags.py.in

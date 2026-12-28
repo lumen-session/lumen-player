@@ -1,0 +1,75 @@
+"""org.mpris.MediaPlayer2, with its track list: the shelf's island, the media keys and playerctl."""
+from gi.repository import Gio, GLib
+
+PATH, ROOT = "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2"
+XML = """<node><interface name="org.mpris.MediaPlayer2">
+<method name="Raise"/><method name="Quit"/>
+<property name="CanQuit" type="b" access="read"/><property name="CanRaise" type="b" access="read"/>
+<property name="HasTrackList" type="b" access="read"/><property name="Identity" type="s" access="read"/>
+<property name="DesktopEntry" type="s" access="read"/><property name="SupportedUriSchemes" type="as" access="read"/>
+<property name="SupportedMimeTypes" type="as" access="read"/>
+<property name="Fullscreen" type="b" access="readwrite"/><property name="CanSetFullscreen" type="b" access="read"/>
+</interface><interface name="org.mpris.MediaPlayer2.Player">
+<method name="Next"/><method name="Previous"/><method name="Pause"/><method name="PlayPause"/><method name="Stop"/>
+<method name="Play"/><method name="Seek"><arg direction="in" type="x"/></method>
+<method name="SetPosition"><arg direction="in" type="o"/><arg direction="in" type="x"/></method>
+<method name="OpenUri"><arg direction="in" type="s"/></method><signal name="Seeked"><arg type="x"/></signal>
+<property name="PlaybackStatus" type="s" access="read"/><property name="LoopStatus" type="s" access="readwrite"/>
+<property name="Rate" type="d" access="readwrite"/><property name="Shuffle" type="b" access="readwrite"/>
+<property name="Metadata" type="a{sv}" access="read"/><property name="Volume" type="d" access="readwrite"/>
+<property name="Position" type="x" access="read"><annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/></property>
+<property name="MinimumRate" type="d" access="read"/><property name="MaximumRate" type="d" access="read"/>
+<property name="CanGoNext" type="b" access="read"/><property name="CanGoPrevious" type="b" access="read"/>
+<property name="CanPlay" type="b" access="read"/><property name="CanPause" type="b" access="read"/>
+<property name="CanSeek" type="b" access="read"/><property name="CanControl" type="b" access="read"/>
+</interface><interface name="org.mpris.MediaPlayer2.TrackList">
+<method name="GetTracksMetadata"><arg direction="in" type="ao"/><arg direction="out" type="aa{sv}"/></method>
+<method name="AddTrack"><arg direction="in" type="s"/><arg direction="in" type="o"/><arg direction="in" type="b"/></method>
+<method name="RemoveTrack"><arg direction="in" type="o"/></method><method name="GoTo"><arg direction="in" type="o"/></method>
+<signal name="TrackListReplaced"><arg type="ao"/><arg type="o"/></signal>
+<property name="Tracks" type="ao" access="read"><annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="invalidates"/></property>
+<property name="CanEditTracks" type="b" access="read"/></interface></node>"""
+TRACK = "/org/lumen/Player/track/"
+
+
+class Mpris:
+    """player: do(method, *args), value(property) -> a GLib.Variant, put(property, value)."""
+
+    def __init__(self, bus, player):
+        self.bus, self.player, self.ids, self.told = bus, player, [], {}
+        for face in Gio.DBusNodeInfo.new_for_xml(XML).interfaces:
+            self.ids.append(bus.register_object(PATH, face, self._call, self._get, self._set))
+        self.name = Gio.bus_own_name_on_connection(bus, ROOT + ".lumen_player", Gio.BusNameOwnerFlags.NONE, None, None)
+
+    def _call(self, _bus, _who, _path, _face, method, args, call):
+        result = self.player.do(method, *args.unpack())
+        call.return_value(result if isinstance(result, GLib.Variant) else None)
+
+    def _get(self, _bus, _who, _path, _face, name):
+        return self.player.value(name)
+
+    def _set(self, _bus, _who, _path, _face, name, value):
+        self.player.put(name, value.unpack())
+        return True
+
+    def changed(self, *names):
+        """Those of the player that are another since they were last told."""
+        new = {}
+        for name in names:
+            value = self.player.value(name)
+            if name not in self.told or not self.told[name].equal(value):
+                self.told[name] = new[name] = value
+        if new:
+            self.bus.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                 GLib.Variant("(sa{sv}as)", (ROOT + ".Player", new, [])))
+
+    def seeked(self, micros):
+        self.bus.emit_signal(None, PATH, ROOT + ".Player", "Seeked", GLib.Variant("(x)", (micros,)))
+
+    def tracks(self, ids, current):
+        self.bus.emit_signal(None, PATH, ROOT + ".TrackList", "TrackListReplaced", GLib.Variant("(aoo)", (ids, current)))
+
+    def close(self):
+        Gio.bus_unown_name(self.name)
+        for i in self.ids:
+            self.bus.unregister_object(i)

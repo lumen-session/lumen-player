@@ -1,0 +1,198 @@
+"""libmpv through ctypes: what lumen-player uses of it. Needs libmpv 2 (libmpv2)."""
+import ctypes as C
+import os
+
+FLAG, INT64, DOUBLE, NODE = 3, 4, 5, 6
+END_FILE, FILE_LOADED, PROPERTY_CHANGE = 7, 8, 22
+ENDED_EOF, ENDED_ERROR = 0, 4
+
+
+class _Node(C.Structure):
+    pass
+
+
+class _List(C.Structure):
+    _fields_ = [("num", C.c_int), ("values", C.POINTER(_Node)), ("keys", C.POINTER(C.c_char_p))]
+
+
+class _Value(C.Union):
+    _fields_ = [("string", C.c_char_p), ("flag", C.c_int), ("int64", C.c_int64), ("double", C.c_double),
+                ("list", C.POINTER(_List))]
+
+
+_Node._fields_ = [("u", _Value), ("format", C.c_int)]
+
+
+class _Event(C.Structure):
+    _fields_ = [("id", C.c_int), ("error", C.c_int), ("reply", C.c_uint64), ("data", C.c_void_p)]
+
+
+class _Property(C.Structure):
+    _fields_ = [("name", C.c_char_p), ("format", C.c_int), ("data", C.c_void_p)]
+
+
+class _EndFile(C.Structure):
+    _fields_ = [("reason", C.c_int), ("error", C.c_int)]
+
+
+class _Param(C.Structure):
+    _fields_ = [("type", C.c_int), ("data", C.c_void_p)]
+
+
+_GetProc = C.CFUNCTYPE(C.c_void_p, C.c_void_p, C.c_char_p)
+_Wakeup = C.CFUNCTYPE(None, C.c_void_p)
+
+
+class _GLInit(C.Structure):
+    _fields_ = [("get", _GetProc), ("ctx", C.c_void_p)]
+
+
+class _Fbo(C.Structure):
+    _fields_ = [("fbo", C.c_int), ("w", C.c_int), ("h", C.c_int), ("format", C.c_int)]
+
+
+def _library():
+    m = C.CDLL("libmpv.so.2")
+    p = C.c_void_p
+    for name, result, *args in (
+            ("mpv_create", p), ("mpv_initialize", C.c_int, p), ("mpv_terminate_destroy", None, p),
+            ("mpv_error_string", C.c_char_p, C.c_int),
+            ("mpv_set_option_string", C.c_int, p, C.c_char_p, C.c_char_p),
+            ("mpv_set_property_string", C.c_int, p, C.c_char_p, C.c_char_p),
+            ("mpv_get_property", C.c_int, p, C.c_char_p, C.c_int, p),
+            ("mpv_observe_property", C.c_int, p, C.c_uint64, C.c_char_p, C.c_int),
+            ("mpv_command_async", C.c_int, p, C.c_uint64, C.POINTER(C.c_char_p)),
+            ("mpv_free_node_contents", None, p), ("mpv_wait_event", C.POINTER(_Event), p, C.c_double),
+            ("mpv_set_wakeup_callback", None, p, _Wakeup, p),
+            ("mpv_render_context_create", C.c_int, C.POINTER(p), p, C.POINTER(_Param)),
+            ("mpv_render_context_set_update_callback", None, p, _Wakeup, p),
+            ("mpv_render_context_update", C.c_uint64, p),
+            ("mpv_render_context_render", C.c_int, p, C.POINTER(_Param)),
+            ("mpv_render_context_report_swap", None, p),
+            ("mpv_render_context_free", None, p)):
+        f = getattr(m, name)
+        f.restype, f.argtypes = result, args
+    return m
+
+
+def _python(node):
+    kind, u = node.format, node.u
+    if kind in (1, 2):
+        return (u.string or b"").decode("utf-8", "surrogateescape")
+    if kind == FLAG:
+        return bool(u.flag)
+    if kind == INT64:
+        return u.int64
+    if kind == DOUBLE:
+        return u.double
+    if kind in (7, 8) and u.list:
+        items = u.list.contents
+        values = [_python(items.values[i]) for i in range(items.num)]
+        if kind == 7:
+            return values
+        return {items.keys[i].decode("utf-8", "replace"): v for i, v in enumerate(values)}
+    return None
+
+
+class Mpv:
+    """changed(name, value) for each property observed; ended(reason, message) and loaded() for files. later(f) runs f in
+    the thread that made this, soon."""
+
+    def __init__(self, options, observed, later, changed, loaded, ended):
+        self.lib, self.changed, self.loaded, self.ended = _library(), changed, loaded, ended
+        self.h = self.lib.mpv_create()
+        if not self.h:
+            raise OSError("mpv_create: is LC_NUMERIC C?")
+        for name, value in options.items():
+            e = self.lib.mpv_set_option_string(self.h, name.encode(), str(value).encode())
+            if e < 0:
+                raise OSError("%s=%s: %s" % (name, value, self._error(e)))
+        e = self.lib.mpv_initialize(self.h)
+        if e < 0:
+            raise OSError(self._error(e))
+        for name in observed:
+            self.lib.mpv_observe_property(self.h, 0, name.encode(), NODE)
+        self.render = None
+        self._woken = _Wakeup(lambda _d: later(self.drain))      # from a thread of mpv's
+        self.lib.mpv_set_wakeup_callback(self.h, self._woken, None)
+
+    def _error(self, code):
+        return self.lib.mpv_error_string(code).decode()
+
+    def command(self, *words):
+        if self.h:
+            args = [os.fsencode(w) if isinstance(w, str) else str(w).encode() for w in words]
+            self.lib.mpv_command_async(self.h, 0, (C.c_char_p * (len(args) + 1))(*args, None))
+
+    def set(self, name, value):
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
+        if self.h:
+            return self.lib.mpv_set_property_string(self.h, name.encode(), str(value).encode()) >= 0
+        return False
+
+    def get(self, name):
+        node = _Node()
+        if not self.h or self.lib.mpv_get_property(self.h, name.encode(), NODE, C.byref(node)) < 0:
+            return None
+        try:
+            return _python(node)
+        finally:
+            self.lib.mpv_free_node_contents(C.byref(node))
+
+    def drain(self):
+        while self.h:
+            event = self.lib.mpv_wait_event(self.h, 0).contents
+            if not event.id:
+                break
+            if event.id == PROPERTY_CHANGE:
+                p = C.cast(event.data, C.POINTER(_Property)).contents
+                value = _python(C.cast(p.data, C.POINTER(_Node)).contents) if p.format == NODE else None
+                self.changed(p.name.decode(), value)
+            elif event.id == FILE_LOADED:
+                self.loaded()
+            elif event.id == END_FILE:
+                e = C.cast(event.data, C.POINTER(_EndFile)).contents
+                self.ended(e.reason, self._error(e.error) if e.reason == ENDED_ERROR else "")
+        return False
+
+    # ---- video, with the GL context current
+
+    def open_gl(self, wayland, updated):
+        lib = C.CDLL("libEGL.so.1" if wayland else "libGL.so.1")
+        find = lib.eglGetProcAddress if wayland else lib.glXGetProcAddressARB
+        find.restype, find.argtypes = C.c_void_p, [C.c_char_p]
+        self._get = _GetProc(lambda _ctx, name: find(name))
+        init = _GLInit(self._get, None)
+        params = (_Param * 3)(_Param(1, C.cast(C.c_char_p(b"opengl"), C.c_void_p)),
+                              _Param(2, C.cast(C.pointer(init), C.c_void_p)), _Param(0, None))
+        ctx = C.c_void_p()
+        e = self.lib.mpv_render_context_create(C.byref(ctx), self.h, params)
+        if e < 0:
+            raise OSError(self._error(e))
+        self.render = ctx
+        self._updated = _Wakeup(lambda _d: updated())
+        self.lib.mpv_render_context_set_update_callback(ctx, self._updated, None)
+
+    def frame(self):
+        """Whether there is a new picture; to be asked after each updated()."""
+        return bool(self.render and self.lib.mpv_render_context_update(self.render) & 1)
+
+    def draw(self, fbo, w, h):
+        target, flip, wait = _Fbo(fbo, w, h, 0), C.c_int(1), C.c_int(0)
+        params = (_Param * 4)(_Param(3, C.cast(C.pointer(target), C.c_void_p)),
+                              _Param(4, C.cast(C.pointer(flip), C.c_void_p)),
+                              _Param(12, C.cast(C.pointer(wait), C.c_void_p)), _Param(0, None))
+        self.lib.mpv_render_context_render(self.render, params)
+
+    def close_gl(self):
+        if self.render:
+            self.lib.mpv_render_context_free(self.render)
+            self.render = None
+
+    def close(self):
+        """After close_gl()."""
+        if self.h:
+            self.lib.mpv_set_wakeup_callback(self.h, _Wakeup(), None)
+            h, self.h = self.h, None
+            self.lib.mpv_terminate_destroy(h)

@@ -1,0 +1,376 @@
+# Spanish messages for lumen-player.
+msgid ""
+msgstr ""
+"Project-Id-Version: lumen-player\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d archivo"
+msgstr[1] "%d archivos"
+
+msgid "Bars"
+msgstr "Barras"
+
+msgid "Wave"
+msgstr "Onda"
+
+msgid "Ring"
+msgstr "Anillo"
+
+msgid "Particles"
+msgstr "Partículas"
+
+msgid "Mirror"
+msgstr "Espejo"
+
+msgid "Blocks"
+msgstr "Bloques"
+
+msgid "Dot matrix"
+msgstr "Matriz de puntos"
+
+msgid "Curtain"
+msgstr "Cortina"
+
+msgid "Mountains"
+msgstr "Montañas"
+
+msgid "Ridges"
+msgstr "Crestas"
+
+msgid "Flames"
+msgstr "Llamas"
+
+msgid "Strings"
+msgstr "Cuerdas"
+
+msgid "Helix"
+msgstr "Hélice"
+
+msgid "Lightning"
+msgstr "Relámpago"
+
+msgid "Arcs"
+msgstr "Arcos"
+
+msgid "Sunburst"
+msgstr "Sol"
+
+msgid "Flower"
+msgstr "Flor"
+
+msgid "Spiral"
+msgstr "Espiral"
+
+msgid "Galaxy"
+msgstr "Galaxia"
+
+msgid "Tunnel"
+msgstr "Túnel"
+
+msgid "Ripples"
+msgstr "Ondas en el agua"
+
+msgid "Honeycomb"
+msgstr "Panal"
+
+msgid "Fireworks"
+msgstr "Fuegos artificiales"
+
+msgid "Constellation"
+msgstr "Constelación"
+
+msgid "None"
+msgstr "Ninguno"
+
+msgid "Player"
+msgstr "Reproductor"
+
+msgid "Drop music or videos here"
+msgstr "Suelta aquí música o vídeos"
+
+msgid "Open files"
+msgstr "Abrir archivos"
+
+msgid "Open a folder"
+msgstr "Abrir una carpeta"
+
+msgid "Small player"
+msgstr "Reproductor pequeño"
+
+msgid "Full screen"
+msgstr "Pantalla completa"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Shuffle"
+msgstr "Aleatorio"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Play or pause"
+msgstr "Reproducir o pausar"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Repeat"
+msgstr "Repetir"
+
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "More"
+msgstr "Más"
+
+msgid "Queue"
+msgstr "Cola"
+
+msgid "Lyrics"
+msgstr "Letra"
+
+msgid "Tags"
+msgstr "Etiquetas"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Add files"
+msgstr "Añadir archivos"
+
+msgid "Add a folder"
+msgstr "Añadir una carpeta"
+
+msgid "Save as a playlist"
+msgstr "Guardar como lista"
+
+msgid "Empty the queue"
+msgstr "Vaciar la cola"
+
+msgid "Visualizer"
+msgstr "Visualizador"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Strength"
+msgstr "Intensidad"
+
+msgid "Colors of the cover"
+msgstr "Colores de la carátula"
+
+msgid "Sound"
+msgstr "Sonido"
+
+msgid "Same loudness for all"
+msgstr "Mismo volumen para todo"
+
+msgid "Flat equalizer"
+msgstr "Ecualizador plano"
+
+#, python-format
+msgid "Videos and the visualizer can't be drawn: %s"
+msgstr "No se pueden dibujar los vídeos ni el visualizador: %s"
+
+msgid "Looking for music and videos…"
+msgstr "Buscando música y vídeos…"
+
+msgid "There is nothing to play there"
+msgstr "Ahí no hay nada que reproducir"
+
+#, python-format
+msgid "Added: %d"
+msgstr "Añadidos: %d"
+
+#, python-format
+msgid "%s can't be played: %s"
+msgstr "No se puede reproducir %s: %s"
+
+msgid "A video is playing"
+msgstr "Se está reproduciendo un vídeo"
+
+msgid "Music and videos"
+msgstr "Música y vídeos"
+
+msgid "All files"
+msgstr "Todos los archivos"
+
+msgid "Playlist"
+msgstr "Lista"
+
+msgid "Saved"
+msgstr "Guardada"
+
+#, python-format
+msgid "Volume: %d %%"
+msgstr "Volumen: %d %%"
+
+#, python-format
+msgid "Speed: %g×"
+msgstr "Velocidad: %g×"
+
+msgid "Picture saved"
+msgstr "Imagen guardada"
+
+msgid "Open files…"
+msgstr "Abrir archivos…"
+
+msgid "Open a folder…"
+msgstr "Abrir una carpeta…"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+msgid "Chapters"
+msgstr "Capítulos"
+
+msgid "Speed"
+msgstr "Velocidad"
+
+msgid "Take a picture"
+msgstr "Capturar imagen"
+
+msgid "Whole player"
+msgstr "Reproductor completo"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Bit rate"
+msgstr "Tasa de bits"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "stereo"
+msgstr "estéreo"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Key"
+msgstr "Tonalidad"
+
+msgid "Mood"
+msgstr "Ambiente"
+
+msgid "Album gain"
+msgstr "Ganancia del álbum"
+
+msgid "Album peak"
+msgstr "Pico del álbum"
+
+msgid "Composer"
+msgstr "Compositor"
+
+msgid "Copyright"
+msgstr "Copyright"
+
+msgid "Track peak"
+msgstr "Pico de la pista"
+
+msgid "Tracks"
+msgstr "Pistas"
+
+msgid "Album artist"
+msgstr "Artista del álbum"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Discs"
+msgstr "Discos"
+
+msgid "Performer"
+msgstr "Intérprete"
+
+msgid "Conductor"
+msgstr "Director"
+
+msgid "Album"
+msgstr "Álbum"
+
+msgid "Original date"
+msgstr "Fecha original"
+
+msgid "Year"
+msgstr "Año"
+
+msgid "Track gain"
+msgstr "Ganancia de la pista"
+
+msgid "Description"
+msgstr "Descripción"
+
+msgid "Title"
+msgstr "Título"
+
+msgid "Comment"
+msgstr "Comentario"
+
+msgid "Remixer"
+msgstr "Remezcla"
+
+msgid "Encoded by"
+msgstr "Codificado por"
+
+msgid "Synopsis"
+msgstr "Sinopsis"
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "Genre"
+msgstr "Género"
+
+msgid "Lyricist"
+msgstr "Letrista"
+
+msgid "Label"
+msgstr "Sello"
+
+msgid "Artist"
+msgstr "Artista"
+
+msgid "Season"
+msgstr "Temporada"
+
+msgid "Encoder"
+msgstr "Codificador"
+
+msgid "Grouping"
+msgstr "Agrupación"
+
+msgid "Disc"
+msgstr "Disco"
+
+msgid "Track"
+msgstr "Pista"
+
+msgid "Episode"
+msgstr "Episodio"
+
+msgid "Created"
+msgstr "Creado"
+
+msgid "Show"
+msgstr "Serie"
+
+msgid "Tempo"
+msgstr "Tempo"

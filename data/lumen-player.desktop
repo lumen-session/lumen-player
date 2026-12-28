@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Player
+Name[es]=Reproductor
+GenericName=Music and Video Player
+GenericName[es]=Reproductor de música y vídeo
+Comment=Play music and videos
+Comment[es]=Escucha música y mira vídeos
+Exec=lumen-player %F
+Icon=multimedia-player
+Terminal=false
+StartupNotify=true
+StartupWMClass=lumen-player
+Categories=AudioVideo;Audio;Video;Player;GTK;
+Keywords=music;video;mp3;song;movie;
+Keywords[es]=música;vídeo;mp3;canción;película;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;audio/x-wav;audio/wav;audio/x-ms-wma;audio/x-matroska;audio/x-aiff;audio/x-ape;audio/x-mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;video/x-flv;video/x-ms-wmv;video/3gpp;video/mp2t;

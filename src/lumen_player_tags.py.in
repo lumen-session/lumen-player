@@ -1,0 +1,213 @@
+"""What a file says of itself: its tags, its streams, its lyrics and its cover. Uses ffprobe and ffmpeg."""
+import colorsys, gettext, hashlib, json, os, re, subprocess
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+N_ = str
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "lumen-player")
+LONG = 4000                     # letters of a tag that are shown
+NAMES = {"title": N_("Title"), "artist": N_("Artist"), "album": N_("Album"), "album_artist": N_("Album artist"),
+         "composer": N_("Composer"), "performer": N_("Performer"), "conductor": N_("Conductor"), "lyricist": N_("Lyricist"),
+         "date": N_("Date"), "year": N_("Year"), "originaldate": N_("Original date"), "genre": N_("Genre"),
+         "track": N_("Track"), "disc": N_("Disc"), "tracktotal": N_("Tracks"), "disctotal": N_("Discs"),
+         "bpm": N_("Tempo"), "tbpm": N_("Tempo"), "initialkey": N_("Key"), "tkey": N_("Key"), "mood": N_("Mood"),
+         "publisher": N_("Label"), "label": N_("Label"), "copyright": N_("Copyright"), "isrc": "ISRC", "tsrc": "ISRC",
+         "encoder": N_("Encoder"), "encoded_by": N_("Encoded by"), "language": N_("Language"), "comment": N_("Comment"),
+         "description": N_("Description"), "synopsis": N_("Synopsis"), "show": N_("Show"), "episode_id": N_("Episode"),
+         "season_number": N_("Season"), "grouping": N_("Grouping"), "remixer": N_("Remixer"), "creation_time": N_("Created"),
+         "replaygain_track_gain": N_("Track gain"), "replaygain_album_gain": N_("Album gain"),
+         "replaygain_track_peak": N_("Track peak"), "replaygain_album_peak": N_("Album peak")}
+
+
+def _run(args, seconds, most):
+    try:
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=seconds)
+    except (OSError, subprocess.SubprocessError):
+        return b""
+    return done.stdout[:most]
+
+
+def _number(value):
+    try:
+        n = float(value)
+        return n if 0 <= n < 1e12 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _clean(value):
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(value).replace("\r\n", "\n").replace("\r", "\n")).strip()
+
+
+class Info:
+    """title, artist, album, year, duration, lyrics; tags: [(name, value)], all of them; video; sound: "FLAC · 44.1 kHz ·…"."""
+
+    def __init__(self, path, data=None):
+        data = data if isinstance(data, dict) else {}
+        form = data.get("format") if isinstance(data.get("format"), dict) else {}
+        streams = [s for s in data.get("streams") or () if isinstance(s, dict)]
+        self.path, self.known = path, bool(streams)
+        pictures = [s for s in streams if s.get("codec_type") == "video" and
+                    (s.get("disposition") or {}).get("attached_pic")]
+        videos = [s for s in streams if s.get("codec_type") == "video" and s not in pictures]
+        sounds = [s for s in streams if s.get("codec_type") == "audio"]
+        self.video, self.picture, self.audio = bool(videos), bool(pictures), bool(sounds)
+        words = {}
+        for source in [form] + (sounds[:1] if not videos else []):      # Ogg keeps them in the stream
+            for key, value in (source.get("tags") or {}).items():
+                words.setdefault(key.lower(), (key, _clean(value)))
+        lyrics = [k for k in words if k.startswith("lyrics") or k in ("unsyncedlyrics", "syncedlyrics", "uslt")]
+        self.lyrics = next((words[k][1] for k in lyrics if words[k][1]), "")
+
+        def word(*names):
+            return next((" ".join(words[n][1].split())[:300] for n in names if n in words and words[n][1]), "")
+        name = os.path.splitext(os.path.basename(path))[0].encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        self.title = word("title") or name
+        self.artist, self.album = word("artist", "album_artist", "performer"), word("album")
+        year = re.search(r"\d{4}", word("originaldate", "date", "year"))
+        self.year = year.group() if year else ""
+        self.duration = _number(form.get("duration"))
+        order = list(NAMES)
+        shown = sorted((k for k in words if k not in lyrics and words[k][1]),
+                       key=lambda k: (order.index(k) if k in NAMES else len(order), k))
+        self.tags = [(_(NAMES[k]) if k in NAMES else words[k][0].replace("_", " "), words[k][1][:LONG]) for k in shown]
+        self.streams = [_told(s) for s in videos + sounds + [s for s in streams if s.get("codec_type") == "subtitle"]]
+        self.sound = _brief(sounds[0], form) if sounds else ""
+        self.file = [(_("Format"), _clean(form.get("format_long_name") or ""))]
+        if _number(form.get("bit_rate")):
+            self.file.append((_("Bit rate"), "%d kb/s" % (_number(form["bit_rate"]) / 1000)))
+        if _number(form.get("size")):
+            self.file.append((_("Size"), "%.1f MB" % (_number(form["size"]) / 1e6)))
+        self.file.append((_("File"), path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")))
+
+    @property
+    def line(self):
+        return " · ".join(w for w in (self.artist, self.album, self.year) if w)
+
+
+def _brief(s, form):
+    rate = _number(s.get("sample_rate")) / 1000
+    bits = int(_number(s.get("bits_per_raw_sample")) or _number(s.get("bits_per_sample")))
+    speed = _number(s.get("bit_rate")) or _number(form.get("bit_rate"))
+    return " · ".join(w for w in (
+        str(s.get("codec_name", "")).split("_")[0].upper(), "%g kHz" % rate if rate else "",
+        "%d bit" % bits if bits else "%d kb/s" % (speed / 1000) if speed else "",
+        {1: "mono", 2: _("stereo")}.get(s.get("channels"), str(s.get("channel_layout") or ""))) if w)
+
+
+def _told(s):
+    tags = s.get("tags") or {}
+    kind = s.get("codec_type")
+    what = {"video": _("Video"), "audio": _("Audio"), "subtitle": _("Subtitles")}[kind]
+    rate = str(s.get("avg_frame_rate") or "0/1").split("/")
+    fps = _number(rate[0]) / (_number(rate[-1]) or 1)
+    words = [str(s.get("codec_name") or "?")] if kind != "audio" else [_brief(s, {})]
+    if kind == "video":
+        words += ["%s × %s" % (s.get("width"), s.get("height")), "%.4g fps" % fps if fps else ""]
+    words += [_clean(tags.get("language", "")), _clean(tags.get("title", ""))[:200]]
+    return what, " · ".join(w for w in words if w and w != "und")
+
+
+def probe(path):
+    out = _run(["ffprobe", "-v", "quiet", "-protocol_whitelist", "file", "-of", "json", "-show_format", "-show_streams",
+                "-i", b"file:" + os.fsencode(path)], 15, 32 << 20)
+    try:
+        return Info(path, json.loads(out.decode("utf-8", "replace")))
+    except ValueError:
+        return Info(path)
+
+
+def cover(info):
+    """The cover as a PNG of 600 at most, from inside the file or beside it; None if there is none."""
+    try:
+        when = os.stat(info.path).st_mtime_ns
+    except OSError:
+        return None
+    source = info.path if info.picture else None
+    if not source and not info.video:
+        folder = os.path.dirname(info.path)
+        try:
+            near = {n.lower(): n for n in os.listdir(folder)}
+        except OSError:
+            near = {}
+        for name in (a + b for a in ("cover", "folder", "front", "album", "albumart") for b in (".jpg", ".png", ".jpeg", ".webp")):
+            if name in near:
+                source = os.path.join(folder, near[name])
+                when = os.stat(source).st_mtime_ns
+                break
+    if not source:
+        return None
+    name = hashlib.sha256(b"%d:" % when + os.fsencode(source)).hexdigest()[:32]
+    out = os.path.join(CACHE, name + ".png")
+    if not os.path.exists(out):
+        os.makedirs(CACHE, exist_ok=True)
+        part = "%s.%d.part" % (out, os.getpid())
+        _run(["ffmpeg", "-v", "quiet", "-nostdin", "-y", "-protocol_whitelist", "file", "-i", b"file:" + os.fsencode(source),
+              "-map", "0:v:0", "-frames:v", "1", "-vf", "scale='min(600,iw)':'min(600,ih)':force_original_aspect_ratio=decrease",
+              "-c:v", "png", "-f", "image2", "-update", "1", "file:" + part], 15, 0)
+        try:
+            if not os.path.getsize(part):
+                raise OSError
+            os.replace(part, out)
+        except OSError:
+            return None
+        kept = sorted((e for e in os.scandir(CACHE) if e.name.endswith(".png")), key=lambda e: e.stat().st_mtime)
+        for old in kept[:-300]:
+            os.unlink(old.path)
+    return out
+
+
+def colours(pixels):
+    """Two colours, (r, g, b) from 0 to 1, that stand for a picture's pixels, [(r, g, b)] to 255: lively, light enough to be
+    seen over glass, and apart from each other. None of a grey one."""
+    votes = {}
+    for r, g, b in pixels:
+        h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        if s > .2 and .12 < l < .93:
+            e = votes.setdefault(int(h * 18) % 18, [0, 0, 0, 0])
+            w = s * (1 - abs(2 * l - 1))
+            for i, v in enumerate((w, h * w, l * w, s * w)):
+                e[i] += v
+    best = sorted(votes.items(), key=lambda v: -v[1][0])
+    if not best or best[0][1][0] < len(pixels) * .01:
+        return None
+
+    def lively(e):
+        w, h, l, s = e
+        return colorsys.hls_to_rgb(h / w, min(.72, max(.58, l / w)), max(.65, s / w))
+    first = best[0][0]
+    other = next((e for hue, e in best[1:] if min((hue - first) % 18, (first - hue) % 18) > 1 and
+                  e[0] > best[0][1][0] * .06), None)
+    a = lively(best[0][1])
+    if other:
+        return a, lively(other)
+    h, l, s = colorsys.rgb_to_hls(*a)
+    return a, colorsys.hls_to_rgb((h + .12) % 1, l, s)
+
+
+def lyrics(info):
+    """[(second or None, line)] of the .lrc beside the file, or of its tag."""
+    text = ""
+    try:
+        with open(os.path.splitext(info.path)[0] + ".lrc", "rb") as f:
+            raw = f.read(1 << 20)
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+    except OSError:
+        pass
+    return synced(_clean(text) or info.lyrics)
+
+
+def synced(text):
+    lines, timed = [], []
+    for line in text.splitlines():
+        stamps = re.match(r"\s*((?:\[\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)", line)
+        if stamps:
+            words = re.sub(r"<\d+:\d+(?:\.\d+)?>", "", stamps.group(2)).strip()
+            for m, s in re.findall(r"\[(\d+):(\d+(?:[.:]\d+)?)\]", stamps.group(1)):
+                timed.append((int(m) * 60 + float(s.replace(":", ".")), words))
+        elif not re.match(r"\s*\[[a-z#]+:.*\]\s*$", line, re.I):
+            lines.append((None, line.strip()))
+    return sorted(timed, key=lambda t: t[0]) if timed else lines if any(w for _t, w in lines) else []

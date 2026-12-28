@@ -1,0 +1,113 @@
+"""What the visualizer shows: the sound of the file that plays, decoded beside the player with ffmpeg."""
+import os, subprocess, threading
+
+import numpy as np
+
+RATE, SIZE, BANDS, POINTS = 44100, 4096, 64, 256
+AHEAD = 6 * RATE                # samples decoded before they are heard
+_WINDOW = np.hanning(SIZE).astype("f4")
+_EDGES = np.geomspace(38, 15000, BANDS + 1) * SIZE / RATE
+
+
+def levels(samples):
+    """How loud each of the BANDS is, 0 to 1, in the last SIZE samples; each an equal part of an octave."""
+    power = np.abs(np.fft.rfft(samples * _WINDOW)) / (SIZE / 4)
+    total = np.concatenate(([0], np.cumsum(power ** 2)))
+    at = np.arange(len(total))
+    # the bass is narrower than what the transform tells apart: what is between two of its lines is shared
+    band = np.interp(_EDGES[1:], at, total) - np.interp(_EDGES[:-1], at, total)
+    width = np.maximum(np.diff(_EDGES), 1)
+    db = 10 * np.log10(np.maximum(band / width ** .6, 1e-12)) + np.linspace(0, 14, BANDS)
+    return np.clip((db + 58) / 52, 0, 1).astype("f4")
+
+
+class Sound:
+    """The sound of one file around where it plays."""
+
+    def __init__(self):
+        self.lock = threading.Condition()
+        self.path = self.process = None
+        self.track, self.turn = 0, 0
+        self.first, self.data = 0, np.zeros(0, "f4")     # the sample data begins at
+        self.over = True
+        self.bands, self.peaks = np.zeros(BANDS, "f4"), np.zeros(BANDS, "f4")
+        self.wave = np.zeros(POINTS, "f4")
+
+    def open(self, path, track=0):
+        self.path, self.track = path, track
+        self._start(0)
+
+    def close(self):
+        self.path = None
+        self._start(0)
+
+    def _start(self, at):
+        at = max(0, at - .5)            # an MP3 is mute at first where it is cut
+        with self.lock:
+            self.turn += 1
+            old, self.process = self.process, None
+            self.first = self.wanted = int(at * RATE)
+            self.data, self.over = np.zeros(0, "f4"), self.path is None
+            self.lock.notify_all()
+        if old:
+            old.kill()
+        if self.path is not None:
+            threading.Thread(target=self._read, args=(self.turn, self.path, self.track, at), daemon=True).start()
+
+    def _read(self, turn, path, track, at):
+        try:
+            p = subprocess.Popen(["ffmpeg", "-v", "quiet", "-nostdin", "-protocol_whitelist", "file,pipe", "-ss",
+                                  "%.3f" % at, "-i", b"file:" + os.fsencode(path), "-map", "0:a:%d" % track, "-ac", "1",
+                                  "-ar", str(RATE), "-f", "f32le", "-"], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        except OSError:
+            return
+        with self.lock:
+            if turn == self.turn:
+                self.process = p
+        with p.stdout:
+            while True:
+                block = p.stdout.read(4 * RATE // 4)
+                with self.lock:
+                    if turn != self.turn or not block:
+                        break
+                    old = max(0, min(self.wanted - self.first - 2 * RATE, len(self.data)))      # two seconds back stay
+                    self.data = np.concatenate((self.data[old:], np.frombuffer(block[:len(block) // 4 * 4], "<f4")))
+                    self.first += old
+                    while turn == self.turn and self.first + len(self.data) > self.wanted + AHEAD:
+                        self.lock.wait()
+        with self.lock:
+            if turn == self.turn:
+                self.over = True
+        p.kill()
+        p.wait()
+
+    def around(self, at):
+        """The SIZE samples about to be heard at that second; silence where there are none."""
+        want = max(0, int(at * RATE) - SIZE // 2)
+        with self.lock:
+            end = self.first + len(self.data)
+            lost = want < self.first - SIZE or (want > end + RATE and not self.over)
+            self.wanted = max(want, 0) if not lost else self.wanted
+            self.lock.notify_all()
+            out = np.zeros(SIZE, "f4")
+            a, b = max(want, self.first), min(want + SIZE, end)
+            if a < b:
+                out[a - want:b - want] = self.data[a - self.first:b - self.first]
+        if lost and self.path is not None:
+            self._start(at)
+        return np.nan_to_num(out)
+
+    def step(self, at, seconds):
+        """Moves bands, peaks and wave to that second, some time after the last; at None: to silence. Whether anything is
+        still seen."""
+        heard = self.around(at) if at is not None else np.zeros(SIZE, "f4")
+        now = levels(heard) if at is not None else np.zeros(BANDS, "f4")
+        self.bands = np.maximum(now * .55 + self.bands * .45, self.bands - 1.9 * seconds).clip(0, 1)
+        self.peaks = np.maximum(self.bands, self.peaks - .32 * seconds)
+        # a wave that stands still: from where it goes up through zero
+        half = SIZE // 2
+        up = np.flatnonzero((heard[:half - 1] <= 0) & (heard[1:half] > 0))
+        start = int(up[0]) if len(up) else 0
+        part = np.convolve(heard[start:start + half // 2], np.ones(33, "f4") / 33, "same").reshape(POINTS, -1).mean(axis=1)
+        self.wave = (self.wave * .5 + part.clip(-1, 1) * .7).astype("f4")
+        return bool(self.peaks.max() > .004 or np.abs(self.wave).max() > .002)

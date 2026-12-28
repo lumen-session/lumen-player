@@ -1,0 +1,206 @@
+"""What plays after what, and what lumen-player keeps between runs."""
+import json, os, random, re, tempfile
+from urllib.parse import quote, unquote, urlsplit
+
+AUDIO = set("mp3 flac ogg oga opus m4a m4b aac wav wma aiff aif ape wv mka mpc tta ac3 dts amr au alac dsf dff mid".split())
+VIDEO = set("mp4 mkv webm avi mov m4v wmv flv mpg mpeg ts m2ts mts ogv 3gp vob divx asf rm rmvb gifv".split())
+LISTS = {"m3u", "m3u8", "pls"}
+MOST = 20000                    # files a folder adds, at most
+
+
+def kind(path):
+    ext = os.path.splitext(path)[1][1:].lower()
+    return "audio" if ext in AUDIO else "video" if ext in VIDEO else "list" if ext in LISTS else None
+
+
+def natural(path):
+    """Track 2 before track 10."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p.casefold()) for p in re.split(r"(\d+)", path) if p]
+
+
+def local(uri, base="/"):
+    """The path a playlist's or a drop's line names, or None: only files of this machine."""
+    if re.match("[a-zA-Z][a-zA-Z0-9+.-]+:", uri):
+        parts = urlsplit(uri)
+        if parts.scheme.lower() != "file" or parts.netloc not in ("", "localhost"):
+            return None
+        return os.fsdecode(unquote(parts.path).encode("utf-8", "surrogateescape")) if "%" not in parts.path else \
+            os.fsdecode(_unquoted(parts.path))
+    return os.path.normpath(os.path.join(base, uri))
+
+
+def _unquoted(text):
+    from urllib.parse import unquote_to_bytes
+    return unquote_to_bytes(text.encode("utf-8", "surrogateescape"))
+
+
+def read_list(path):
+    """The files that a playlist names."""
+    try:
+        with open(path, "rb") as f:
+            text = f.read(8 << 20)
+    except OSError:
+        return []
+    try:
+        lines = text.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        lines = [os.fsdecode(line) for line in text.splitlines()]
+    if path.lower().endswith(".pls"):
+        lines = [line.split("=", 1)[1] for line in lines if re.match(r"file\d+=", line, re.I)]
+    base = os.path.dirname(os.path.abspath(path))
+    found = [local(line.strip(), base) for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    return [p for p in found if p and kind(p) != "list" and os.path.isfile(p)]
+
+
+def write_list(path, files):
+    base = os.path.dirname(os.path.abspath(path))
+    lines = ["#EXTM3U"]
+    for f in files:
+        near = os.path.relpath(f, base) if os.path.commonpath((base, f)) == base else f
+        if near.startswith("#") or "\n" in near or re.match("[a-zA-Z][a-zA-Z0-9+.-]+:", near):
+            near = "file://" + quote(os.fsencode(f))
+        lines.append(near)
+    _write(path, "\n".join(lines).encode("utf-8", "surrogateescape") + b"\n")
+
+
+def _write(path, data):
+    fd, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".lumen-player-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(temp, 0o644)
+        os.replace(temp, path)
+    except OSError:
+        os.unlink(temp)
+        raise
+
+
+def expand(paths):
+    """The files to play of files, folders and playlists, in order. One named on its own is taken whatever its name."""
+    found = []
+    for p in paths:
+        p = os.path.abspath(p)
+        if os.path.isdir(p):
+            for folder, folders, names in os.walk(p):
+                folders[:] = sorted((d for d in folders if not d.startswith(".")), key=natural)
+                found += [os.path.join(folder, n) for n in sorted(names, key=natural)
+                          if not n.startswith(".") and kind(n) in ("audio", "video")]
+                if len(found) >= MOST:
+                    return found[:MOST]
+        elif kind(p) == "list":
+            found += read_list(p)
+        elif os.path.exists(p):
+            found.append(p)
+    return found[:MOST]
+
+
+class Queue:
+    """files, and at: the one that plays, or -1."""
+
+    def __init__(self, files=(), at=-1, shuffle=False, repeat="off"):
+        self.files, self.at, self.repeat = list(files), at if 0 <= at < len(files) else -1, repeat
+        self.shuffle, self.order = False, []
+        self.set_shuffle(shuffle)
+
+    @property
+    def current(self):
+        return self.files[self.at] if self.at >= 0 else None
+
+    def set_shuffle(self, on):
+        self.shuffle = bool(on)
+        self.order = list(range(len(self.files)))
+        if on:
+            random.shuffle(self.order)
+            if self.at >= 0:            # what plays comes first, so that all the others follow
+                self.order.remove(self.at)
+                self.order.insert(0, self.at)
+
+    def replace(self, files, at=0):
+        self.files = list(files)
+        self.at = at if 0 <= at < len(self.files) else -1
+        self.set_shuffle(self.shuffle)
+
+    def add(self, files):
+        new = range(len(self.files), len(self.files) + len(files))
+        self.files += files
+        later = list(new)
+        if self.shuffle:                # among those still to come
+            done = self.order.index(self.at) + 1 if self.at >= 0 else 0
+            rest = self.order[done:] + later
+            random.shuffle(rest)
+            self.order[done:] = rest
+        else:
+            self.order += later
+
+    def remove(self, index):
+        """Whether it was the one that plays; then at is the one that takes its place."""
+        was = index == self.at
+        place = self.order.index(index)
+        del self.files[index], self.order[place]
+        self.order = [i - (i > index) for i in self.order]
+        if was:
+            self.at = self.order[place] if place < len(self.order) else -1
+        elif self.at > index:
+            self.at -= 1
+        return was
+
+    def move(self, a, b):
+        """The file at a comes to be at b."""
+        self.files.insert(b, self.files.pop(a))
+
+        def now(i):
+            if i == a:
+                return b
+            i -= i > a
+            return i + (i >= b)
+        self.at = now(self.at) if self.at >= 0 else -1
+        self.order = [now(i) for i in self.order] if self.shuffle else list(range(len(self.files)))
+
+    def step(self, by):
+        """The index by places from what plays, or None at an end that is not gone round."""
+        if not self.files:
+            return None
+        place = (self.order.index(self.at) if self.at >= 0 else -1) + by
+        if 0 <= place < len(self.order):
+            return self.order[place]
+        return self.order[place % len(self.order)] if self.repeat == "all" else None
+
+
+class Kept:
+    """What is kept, in a JSON file: kept["volume"]."""
+
+    DEFAULTS = {"volume": 100, "muted": False, "speed": 1.0, "style": "bars", "strength": 80, "cover_colours": True,
+                "even": False, "equalizer": [0] * 10, "shuffle": False, "repeat": "off", "files": [], "at": -1,
+                "position": 0.0, "positions": {}, "size": [900, 560]}
+
+    def __init__(self, path):
+        self.path, self.values = path, dict(self.DEFAULTS)
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as f:
+                found = json.load(f)
+        except (OSError, ValueError):
+            found = None
+        for key, value in (found.items() if isinstance(found, dict) else ()):
+            default = self.DEFAULTS.get(key)
+            if default is not None and (type(value) is type(default) or
+                                        type(default) is float and type(value) is int):
+                self.values[key] = value
+        v = self.values
+        if len(v["equalizer"]) != 10 or not all(isinstance(g, (int, float)) for g in v["equalizer"]):
+            v["equalizer"] = [0] * 10
+        if len(v["size"]) != 2 or not all(isinstance(n, int) and n > 0 for n in v["size"]):
+            v["size"] = [900, 560]
+        v["files"] = [f for f in v["files"] if isinstance(f, str)]
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+    def __setitem__(self, key, value):
+        self.values[key] = value
+
+    def save(self):
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            _write(self.path, json.dumps(self.values).encode())
+        except OSError:
+            pass
